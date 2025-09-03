@@ -17,6 +17,11 @@
     .pill.active{ background:#eef2ff; border-color:#c7d2fe; color:#3730a3; }
     .badge{ background:#f3f4f6; border:1px solid #e5e7eb; border-radius:.5rem; padding:.1rem .5rem; }
     dialog::backdrop{ background:rgba(0,0,0,.35); }
+  /* Busy overlay */
+  .busy-overlay{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,0.45); z-index:60; }
+  .busy-card{ background:white; padding:1.25rem 1.5rem; border-radius:.75rem; display:flex; gap:.75rem; align-items:center; box-shadow:0 6px 20px rgba(0,0,0,.25); }
+  .spinner{ width:28px; height:28px; border-radius:9999px; border:3px solid rgba(0,0,0,0.1); border-top-color:var(--brand); animation:spin 1s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
   </style>
 </head>
 <body class="bg-gray-50 min-h-screen">
@@ -27,24 +32,36 @@
           <h1 class="text-2xl font-bold">TM 실행기 <span class="text-indigo-600">v1</span></h1>
           <p class="text-sm text-gray-600">모델 URL 입력 → 카메라/이미지로 예측 → Top‑3 결과, <br> 이모지와 재미있는 문구 표시</p>
         </div>
-        <div class="flex-1 flex gap-2">
-          <input id="modelUrl" class="w-full border rounded-xl px-3 py-2" placeholder="https://teachablemachine.withgoogle.com/models/XXXXXX/"/>
-          <button id="btnLoad" class="px-4 py-2 rounded-xl bg-indigo-600 text-white">모델 로드</button>
+        <div class="flex-1 flex gap-2 items-end">
+          <input id="modelUrl" class="flex-1 min-w-0 border rounded-xl px-3 py-2" placeholder="https://teachablemachine.withgoogle.com/models/XXXXXX/"/>
+          <button id="btnLoad" class="flex-shrink-0 px-5 py-2 rounded-xl bg-indigo-600 text-white whitespace-nowrap">모델 로드</button>
         </div>
       </div>
 
       <div id="envHint" class="mt-3 hidden text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">💡 힌트: 카메라/모델 로드는 https 또는 localhost에서 가장 잘 동작합니다. CORS/권한 오류 시 브라우저 주소창의 🔒(보안) 상태를 확인하세요.</div>
       <div id="loadMsg" class="mt-2 text-sm text-gray-600"></div>
 
-      <div class="mt-4 flex flex-wrap gap-2">
-        <button class="pill active" data-frame="card">카드형</button>
-        <button class="pill" data-frame="modal">모달형</button>
-        <button class="pill" data-frame="tabs">탭형</button>
-        <button class="pill" data-frame="chat">챗형</button>
-        <span class="text-xs text-gray-500">• 프레임은 UI만 다르고 코어 로직은 동일하게 재사용합니다.</span>
+      <div class="mt-4 flex items-center justify-between gap-2">
+        <div class="flex gap-2 items-center">
+          <button class="pill active" data-frame="card">카드형</button>
+          <button class="pill" data-frame="chat">챗형</button>
+          <span class="text-xs text-gray-500">• 프레임은 UI만 다르고 코어 로직은 동일하게 재사용합니다.</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="globalCamStart" class="px-3 py-2 rounded-lg bg-green-600 text-white">카메라 시작</button>
+          <button id="globalCamStop" class="px-3 py-2 rounded-lg bg-gray-300">정지</button>
+          <span id="cameraStatus" class="text-xs text-gray-500">카메라: 꺼짐</span>
+        </div>
       </div>
     </div>
   </header>
+
+  <div id="busyOverlay" class="busy-overlay">
+    <div class="busy-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <div id="busyText" class="text-sm text-gray-700">처리 중입니다…</div>
+    </div>
+  </div>
 
   <main class="max-w-5xl mx-auto p-5 grid gap-6">
     <!-- ========== 카드형 프레임 ========== -->
@@ -54,8 +71,6 @@
         <div>
           <video id="videoCard" class="w-full aspect-video bg-black rounded-xl" autoplay playsinline muted></video>
           <div class="flex gap-2 mt-3">
-            <button id="cardStart" class="px-3 py-2 rounded-lg bg-green-600 text-white">카메라 시작</button>
-            <button id="cardStop" class="px-3 py-2 rounded-lg bg-gray-300">정지</button>
             <button id="cardShot" class="px-3 py-2 rounded-lg bg-blue-600 text-white">예측(카메라)</button>
           </div>
           <div class="mt-3">
@@ -77,64 +92,7 @@
       </div>
     </section>
 
-    <!-- ========== 모달형 프레임 ========== -->
-    <section id="frame-modal" class="soft-card p-5 hidden">
-      <h2 class="text-xl font-semibold mb-3">모달형</h2>
-      <div class="flex flex-wrap gap-2 items-center">
-        <button id="modalOpenCam" class="px-3 py-2 rounded-lg bg-green-600 text-white">카메라 열기</button>
-        <input id="modalFile" type="file" accept="image/*" class="hidden" />
-        <button id="modalPick" class="px-3 py-2 rounded-lg bg-indigo-100">이미지 업로드</button>
-        <button id="modalPredict" class="px-3 py-2 rounded-lg bg-blue-600 text-white">예측 결과 보기</button>
-        <span id="modalLastSrc" class="text-xs text-gray-500">최근 소스: 없음</span>
-      </div>
-      <dialog id="resultModal" class="rounded-2xl p-0 w-11/12 md:w-2/3 lg:w-1/2">
-        <div class="p-5">
-          <div class="flex justify-between items-center">
-            <h3 class="text-lg font-semibold">예측 결과</h3>
-            <button id="modalClose" class="text-gray-500">✖</button>
-          </div>
-          <div id="modalBest" class="text-2xl font-bold mt-2">아직 없어요</div>
-          <ul id="modalTop" class="mt-3 list-disc pl-5 text-sm"></ul>
-          <div id="modalQuip" class="text-sm text-gray-600 mt-1"></div>
-          <video id="videoModal" class="w-full mt-4 rounded-xl bg-black" autoplay playsinline muted></video>
-          <img id="modalPreview" class="w-full mt-2 rounded-xl" />
-        </div>
-      </dialog>
-    </section>
-
-    <!-- ========== 탭형 프레임 ========== -->
-    <section id="frame-tabs" class="soft-card p-5 hidden">
-      <h2 class="text-xl font-semibold">탭형</h2>
-      <div class="mt-3">
-        <div class="flex gap-2">
-          <button class="pill active" data-tab="t1">카메라</button>
-          <button class="pill" data-tab="t2">이미지</button>
-          <button class="pill" data-tab="t3">결과</button>
-        </div>
-        <div class="mt-3">
-          <div id="tab-t1" class="grid md:grid-cols-2 gap-4">
-            <video id="videoTabs" class="w-full aspect-video bg-black rounded-xl" autoplay playsinline muted></video>
-            <div>
-              <button id="tabsStart" class="px-3 py-2 rounded-lg bg-green-600 text-white">카메라 시작</button>
-              <button id="tabsShot" class="px-3 py-2 rounded-lg bg-blue-600 text-white ml-2">예측</button>
-              <button id="tabsStop" class="px-3 py-2 rounded-lg bg-gray-300 ml-2">정지</button>
-              <div id="tabsMsg" class="text-sm text-gray-600 mt-2"></div>
-            </div>
-          </div>
-          <div id="tab-t2" class="hidden">
-            <input id="tabsFile" type="file" accept="image/*" class="hidden" />
-            <button id="tabsPick" class="px-3 py-2 rounded-lg bg-indigo-100">이미지 선택</button>
-            <button id="tabsPredictFile" class="px-3 py-2 rounded-lg bg-blue-100 ml-2">예측</button>
-            <img id="tabsPreview" class="mt-2 max-h-64 rounded-xl" />
-          </div>
-          <div id="tab-t3" class="hidden">
-            <div id="tabsBest" class="text-2xl font-bold">결과 대기 중…</div>
-            <ul id="tabsTop" class="mt-3 list-disc pl-5 text-sm"></ul>
-            <div id="tabsQuip" class="text-sm text-gray-600 mt-1"></div>
-          </div>
-        </div>
-      </div>
-    </section>
+  <!-- 모달형 및 탭형 제거: 카드형과 챗형만 남김 -->
 
     <!-- ========== 챗형 프레임 ========== -->
     <section id="frame-chat" class="soft-card p-5 hidden">
@@ -143,7 +101,7 @@
         <div class="self-start bg-gray-100 rounded-2xl px-3 py-2 text-sm">안녕! 모델을 로드하고 이미지를 보내 주면 제가 라벨을 예측해 줄게요 🤖</div>
       </div>
       <div class="mt-3 flex flex-wrap gap-2 items-center">
-        <button id="chatStart" class="px-3 py-2 rounded-lg bg-green-600 text-white">카메라 스냅</button>
+        <!-- 카메라 시작/정지는 상단의 글로벌 컨트롤을 사용 -->
         <input id="chatFile" type="file" accept="image/*" class="hidden" />
         <button id="chatPick" class="px-3 py-2 rounded-lg bg-indigo-100">이미지 업로드</button>
         <button id="chatPredict" class="px-3 py-2 rounded-lg bg-blue-600 text-white">예측</button>
@@ -186,11 +144,12 @@
     })();
     const CameraService = (()=>{
       let stream=null; 
-      async function start(videoEl, opts={facingMode:'user'}){ _assert(!!videoEl,'video 엘리먼트가 필요합니다.'); stream=await navigator.mediaDevices.getUserMedia({video:opts,audio:false}); videoEl.srcObject=stream; await videoEl.play(); return stream; }
-      function stop(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } }
+  async function start(videoEl, opts={facingMode:'user'}){ _assert(!!videoEl,'video 엘리먼트가 필요합니다.'); stream=await navigator.mediaDevices.getUserMedia({video:opts,audio:false}); videoEl.srcObject=stream; await videoEl.play(); return stream; }
+  function stop(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } }
+  function getStream(){ return stream; }
       function capture(videoEl, canvasEl){ _assert(!!videoEl && videoEl.videoWidth>0,'캡처를 위해 활성화된 비디오가 필요합니다.'); const c=canvasEl||document.createElement('canvas'); c.width=videoEl.videoWidth; c.height=videoEl.videoHeight; c.getContext('2d').drawImage(videoEl,0,0); return c; }
       const hasStream=()=> !!stream;
-      return { start, stop, capture, hasStream };
+  return { start, stop, getStream, capture, hasStream };
     })();
     const ResultService = (()=>{
       const defaultEmojiMap={ 'dog':'🐶','강아지':'🐶','cat':'🐱','고양이':'🐱','rabbit':'🐰','토끼':'🐰','bear':'🐻','tiger':'🦁','호랑이':'🐯','fox':'🦊','panda':'🐼','lion':'🦁','deer':'🦌','bird':'🐦', 'happy':'😄','sad':'😢','angry':'😠','smile':'😊','neutral':'😐' };
@@ -272,8 +231,9 @@
     // 모델 로드
     const modelUrlInput = $('#modelUrl');
     $('#btnLoad').addEventListener('click', async ()=>{
-      const btn=$('#btnLoad'); btn.disabled=true; const msg=$('#loadMsg'); msg.textContent='모델 로딩 중…';
+      const btn=$('#btnLoad'); btn.disabled=true; const msg=$('#loadMsg');
       try{
+        showBusy('모델 로드 중…');
         const url = normalizeModelUrl(modelUrlInput.value);
         const { labels } = await TMCore.ModelService.load(url);
         state.labels = labels; state.idea = guessIdea(labels);
@@ -281,90 +241,74 @@
         // 라벨 표시 영역들 업데이트
         renderLabels($('#labelsCard'));
       }catch(e){ msg.textContent='모델 로드 실패: '+e.message; }
-      finally{ btn.disabled=false; }
+      finally{ btn.disabled=false; hideBusy(); }
     });
 
-    // ===== 프레임 전환 =====
-    $$('#header .pill'); // no-op safety
+    // ===== 프레임 전환 (카드 + 챗만) =====
+    let activeFrame = 'card';
     $$('.pill[data-frame]').forEach(b=>{
       b.addEventListener('click',()=>{
         const name=b.dataset.frame; $$('.pill[data-frame]').forEach(x=>x.classList.remove('active')); b.classList.add('active');
-        ['card','modal','tabs','chat'].forEach(id=> $('#frame-'+id).classList.toggle('hidden', id!==name));
+        ['card','chat'].forEach(id=> $('#frame-'+id).classList.toggle('hidden', id!==name));
+        activeFrame = name;
       });
     });
 
-    // ===== 카드형 바인딩 =====
-    const videoCard = $('#videoCard');
-    $('#cardStart').addEventListener('click', async ()=>{
-      try{ await TMCore.CameraService.start(videoCard,{ facingMode:'user' }); $('#errCard').classList.add('hidden'); }
-      catch(e){ showErr('#errCard','카메라 실패: https/localhost/권한 확인'); }
-    });
-    $('#cardStop').addEventListener('click', ()=> TMCore.CameraService.stop());
+  // ===== 카드형 바인딩 =====
+  const videoCard = $('#videoCard');
     $('#cardShot').addEventListener('click', async ()=>{
       if(!TMCore.CameraService.hasStream()) return showErr('#errCard','카메라를 켜주세요');
-      try{ const preds=await TMCore.ModelService.predictFromVideo(videoCard); bindPrediction($('#bestCard'),$('#topCard'),$('#quipCard'),preds); }
+      try{ showBusy('예측 중…'); const preds=await TMCore.ModelService.predictFromVideo(videoCard); bindPrediction($('#bestCard'),$('#topCard'),$('#quipCard'),preds); }
       catch(e){ showErr('#errCard', e.message); }
+      finally{ hideBusy(); }
     });
     $('#cardPick').addEventListener('click', ()=> $('#cardFile').click());
     $('#cardFile').addEventListener('change', ()=> handleFile($('#cardFile').files[0], $('#cardPreview')));
     $('#cardPredictFile').addEventListener('click', async ()=>{
       const img=$('#cardPreview'); if(!img.src) return showErr('#errCard','이미지를 선택하세요');
-      try{ const preds=await TMCore.ModelService.predictFromImage(img); bindPrediction($('#bestCard'),$('#topCard'),$('#quipCard'),preds); }
+      try{ showBusy('예측 중…'); const preds=await TMCore.ModelService.predictFromImage(img); bindPrediction($('#bestCard'),$('#topCard'),$('#quipCard'),preds); }
       catch(e){ showErr('#errCard', e.message); }
+      finally{ hideBusy(); }
     });
 
-    // ===== 모달형 바인딩 =====
-    const videoModal = $('#videoModal');
-    $('#modalOpenCam').addEventListener('click', async ()=>{
-      try{ await TMCore.CameraService.start(videoModal,{ facingMode:'user' }); setLastSrc('카메라'); }
-      catch(e){ alert('카메라 오류: https/localhost/권한 확인'); }
-    });
-    $('#modalPick').addEventListener('click', ()=> $('#modalFile').click());
-    $('#modalFile').addEventListener('change', ()=>{ handleFile($('#modalFile').files[0], $('#modalPreview')); setLastSrc('이미지'); });
-    $('#modalPredict').addEventListener('click', async ()=>{
-      const dlg=$('#resultModal'); dlg.showModal();
-      try{
-        let preds=null;
-        if($('#modalPreview').src){ preds=await TMCore.ModelService.predictFromImage($('#modalPreview')); }
-        else if(TMCore.CameraService.hasStream()){ preds=await TMCore.ModelService.predictFromVideo(videoModal); }
-        else { $('#modalBest').textContent='소스를 선택/시작하세요'; return; }
-        bindPrediction($('#modalBest'),$('#modalTop'),$('#modalQuip'),preds);
-      }catch(e){ $('#modalBest').textContent='오류: '+e.message; }
-    });
-    $('#modalClose').addEventListener('click', ()=> $('#resultModal').close());
-    function setLastSrc(txt){ $('#modalLastSrc').textContent = '최근 소스: '+txt; }
+  // ===== 글로벌 카메라 컨트롤 (헤더 버튼) =====
+  function getActiveVideoEl(){ return activeFrame === 'chat' ? $('#videoChat') : $('#videoCard'); }
+  async function startActiveCamera(){
+    const vCard = $('#videoCard'); const vChat = $('#videoChat');
+    try{
+      // start using the visible/card video element; CameraService stores stream
+      const s = await TMCore.CameraService.start(vCard,{ facingMode:'user' });
+      // attach same stream to chat video element so capture works there too
+      if(vChat) try{ vChat.srcObject = s; }catch(e){}
+      $('#cameraStatus').textContent = '카메라: 켜짐'; $('#errCard').classList.add('hidden');
+    }catch(e){ if(activeFrame==='card') showErr('#errCard','카메라 실패: https/localhost/권한 확인'); else pushChat('assistant','카메라 오류: https/localhost/권한을 확인해주세요.'); }
+  }
+  function stopActiveCamera(){
+    TMCore.CameraService.stop();
+    const vCard = $('#videoCard'); const vChat = $('#videoChat');
+    if(vCard) vCard.srcObject = null;
+    if(vChat) vChat.srcObject = null;
+    $('#cameraStatus').textContent = '카메라: 꺼짐'; if(activeFrame==='chat') pushChat('assistant','카메라를 정지했습니다.');
+  }
+  $('#globalCamStart').addEventListener('click', ()=> startActiveCamera());
+  $('#globalCamStop').addEventListener('click', ()=> stopActiveCamera());
 
-    // ===== 탭형 바인딩 =====
-    $$('#frame-tabs .pill[data-tab]').forEach(t=> t.addEventListener('click',()=>{
-      const id=t.dataset.tab; $$('#frame-tabs .pill[data-tab]').forEach(x=>x.classList.remove('active')); t.classList.add('active');
-      ['t1','t2','t3'].forEach(k=> $('#tab-'+k).classList.toggle('hidden', k!==id));
-    }));
-    const videoTabs=$('#videoTabs');
-    $('#tabsStart').addEventListener('click', async ()=>{ try{ await TMCore.CameraService.start(videoTabs,{ facingMode:'user' }); $('#tabsMsg').textContent='카메라 준비 완료'; }catch(e){ $('#tabsMsg').textContent='카메라 오류: https/localhost/권한'; }});
-    $('#tabsStop').addEventListener('click', ()=> TMCore.CameraService.stop());
-    $('#tabsShot').addEventListener('click', async ()=>{ try{ const p=await TMCore.ModelService.predictFromVideo(videoTabs); bindPrediction($('#tabsBest'),$('#tabsTop'),$('#tabsQuip'),p); }catch(e){ $('#tabsMsg').textContent='오류: '+e.message; }});
-    $('#tabsPick').addEventListener('click', ()=> $('#tabsFile').click());
-    $('#tabsFile').addEventListener('change', ()=> handleFile($('#tabsFile').files[0], $('#tabsPreview')));
-    $('#tabsPredictFile').addEventListener('click', async ()=>{ const img=$('#tabsPreview'); if(!img.src){ $('#tabsMsg').textContent='이미지를 선택하세요'; return;} const p=await TMCore.ModelService.predictFromImage(img); bindPrediction($('#tabsBest'),$('#tabsTop'),$('#tabsQuip'),p); $('.pill[data-tab="t3"]').click(); });
-
-    // ===== 챗형 바인딩 =====
-    const videoChat=$('#videoChat');
-    $('#chatStart').addEventListener('click', async ()=>{
-      try{ await TMCore.CameraService.start(videoChat,{ facingMode:'user' }); pushChat('assistant','카메라가 준비됐어요! 스냅 후 예측 버튼을 눌러주세요 📸'); }
-      catch(e){ pushChat('assistant','카메라 오류: https/localhost/권한을 확인해주세요.'); }
-    });
+  // ===== 챗형 바인딩 =====
+  const videoChat=$('#videoChat');
     $('#chatPick').addEventListener('click', ()=> $('#chatFile').click());
     $('#chatFile').addEventListener('change', ()=>{ handleFile($('#chatFile').files[0], $('#chatPreview')); $('#chatPreview').classList.remove('hidden'); pushChat('user','이미지를 업로드했어요. 예측해줘!'); state.lastSource='image'; });
     $('#chatPredict').addEventListener('click', async ()=>{
       try{
         let preds=null;
+        showBusy('예측 중…');
         if($('#chatPreview').src){ preds=await TMCore.ModelService.predictFromImage($('#chatPreview')); }
         else if(TMCore.CameraService.hasStream()){ const canvas=TMCore.CameraService.capture(videoChat); preds=await TMCore.ModelService.predictFromImage(canvas); }
-        else { pushChat('assistant','먼저 이미지 업로드나 카메라를 사용해 주세요.'); return; }
+        else { hideBusy(); pushChat('assistant','먼저 이미지 업로드나 카메라를 사용해 주세요.'); return; }
         const best=TMCore.ResultService.sort(preds)[0];
         const emoji=TMCore.ResultService.mapEmoji(best.className);
         pushChat('assistant', `${emoji} 베스트: ${best.className} (${(best.probability*100).toFixed(1)}%)\nTop-3:\n` + TMCore.ResultService.topK(preds,3).map((p,i)=>`${i+1}. ${p.className} ${(p.probability*100).toFixed(1)}%`).join('\n'));
       }catch(e){ pushChat('assistant','오류: '+e.message); }
+      finally{ hideBusy(); }
     });
 
     function pushChat(role, text){
@@ -379,10 +323,15 @@
       if(!file) return; const reader=new FileReader(); reader.onload=e=>{ imgEl.src=e.target.result; }; reader.readAsDataURL(file);
     }
 
-    // ===== 오류 표시 유틸 =====
-    function showErr(sel, msg){ const el=$(sel); el.textContent=msg; el.classList.remove('hidden'); }
+  // Busy overlay helpers
+  function showBusy(text){ const o=$('#busyOverlay'); if(text) $('#busyText').textContent=text; o.style.display='flex'; }
+  function hideBusy(){ const o=$('#busyOverlay'); o.style.display='none'; }
+
+  // ===== 오류 표시 유틸 =====
+  function showErr(sel, msg){ const el=$(sel); el.textContent=msg; el.classList.remove('hidden'); }
   </script>
 
   <footer class="max-w-5xl mx-auto p-6 text-center text-xs text-gray-500">코어 호출부 vs UI 프레임 분리 • TMCore(Model/Camera/Result) 재사용 • © TM 프로토대리</footer>
 </body>
 </html>
+
